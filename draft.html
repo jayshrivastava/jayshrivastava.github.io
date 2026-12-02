@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Design draft for Jayant Shrivastava — systems engineer working on query engines, distributed systems, and open source."
+    />
+    <title>jayant shrivastava — design draft</title>
+    <link rel="icon" type="image/png" href="assets/pixel/shawarma.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=Instrument+Serif:ital@0;1&amp;display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      ;(() => {
+        let savedTheme = null
+        try {
+          savedTheme = localStorage.getItem('jayant-design-draft-theme')
+        } catch {}
+        const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+        document.documentElement.dataset.theme = savedTheme || (prefersDark ? 'dark' : 'light')
+      })()
+    </script>
+    <style>
+      :root {
+        color-scheme: light;
+        --paper: #ffffff;
+        --ink: #000000;
+        --muted: #6b6b6b;
+        --faint: #999999;
+        --line: rgba(16, 17, 15, 0.2);
+        --line-soft: rgba(16, 17, 15, 0.09);
+        --signal: #0a82e1;
+        --surface: #f6f6f6;
+        --serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+        --mono: "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: var(--mono);
+        font-synthesis: none;
+        scroll-behavior: smooth;
+      }
+
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --paper: #161616;
+        --ink: #ffffff;
+        --muted: #999999;
+        --faint: #666666;
+        --line: rgba(245, 245, 239, 0.22);
+        --line-soft: rgba(245, 245, 239, 0.1);
+        --signal: #64b5f2;
+        --surface: #222222;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      ::selection {
+        color: #0b160d;
+        background: var(--signal);
+      }
+
+      body {
+        margin: 0;
+        min-width: 320px;
+        background: var(--paper);
+        color: var(--ink);
+        transition: background-color 180ms ease, color 180ms ease;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      a:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--signal);
+        outline-offset: 4px;
+      }
+
+      .skip-link {
+        position: fixed;
+        top: 12px;
+        left: 12px;
+        z-index: 20;
+        padding: 10px 14px;
+        background: var(--ink);
+        color: var(--paper);
+        transform: translateY(-160%);
+        transition: transform 140ms ease;
+      }
+
+      .skip-link:focus {
+        transform: translateY(0);
+      }
+
+      .shell {
+        width: min(100% - 72px, 1720px);
+        margin-inline: auto;
+      }
+
+      .site-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        min-height: 72px;
+        border-bottom: 0;
+        background: color-mix(in srgb, var(--paper) 89%, transparent);
+        backdrop-filter: blur(14px);
+      }
+
+      .brand {
+        grid-column: 1 / span 3;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .brand-mark {
+        display: grid;
+        width: auto;
+        height: auto;
+        place-items: center;
+        border: 0;
+        border-radius: 0;
+        font-family: var(--serif);
+        font-size: 30px;
+        font-weight: 400;
+        letter-spacing: -0.05em;
+      }
+
+      .brand-name {
+        display: none;
+      }
+
+      .top-nav {
+        grid-column: 7 / 13;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: clamp(18px, 2.2vw, 38px);
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .top-nav a,
+      .theme-toggle {
+        position: relative;
+      }
+
+      .top-nav a::after,
+      .footer-links a::after {
+        position: absolute;
+        right: 0;
+        bottom: -5px;
+        left: 0;
+        height: 1px;
+        background: var(--signal);
+        content: "";
+        transform: scaleX(0);
+        transform-origin: right;
+        transition: transform 180ms ease;
+      }
+
+      .top-nav a:hover::after,
+      .footer-links a:hover::after {
+        transform: scaleX(1);
+        transform-origin: left;
+      }
+
+      .theme-toggle {
+        padding: 0;
+        border: 0;
+        color: inherit;
+        background: transparent;
+        font: inherit;
+        letter-spacing: inherit;
+        text-transform: inherit;
+        cursor: pointer;
+      }
+
+      .hero {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        min-height: calc(100svh - 72px);
+        align-items: start;
+        padding: clamp(56px, 8vw, 120px) 0 42px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .eyebrow {
+        grid-column: 1 / span 4;
+        margin: 8px 0 0;
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 1.55;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .hero-title {
+        grid-column: 1 / 13;
+        align-self: center;
+        margin: clamp(80px, 13vh, 160px) 0;
+        font-family: var(--serif);
+        font-size: clamp(70px, 10.3vw, 176px);
+        font-weight: 400;
+        letter-spacing: -0.055em;
+        line-height: 0.82;
+        text-align: center;
+        white-space: nowrap;
+      }
+
+      .hero-copy {
+        grid-column: 7 / 13;
+        align-self: end;
+        max-width: 660px;
+        margin: auto 0 0;
+        font-family: var(--serif);
+        font-size: clamp(27px, 2.7vw, 43px);
+        line-height: 1.03;
+      }
+
+      .content-section {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        padding: clamp(108px, 13vw, 210px) 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .section-index {
+        grid-column: 1 / span 3;
+      }
+
+      .section-index p {
+        position: sticky;
+        top: 108px;
+        margin: 0;
+        color: var(--ink);
+        font-size: 10px;
+        line-height: 1.6;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .section-index strong {
+        display: block;
+        margin-bottom: 8px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      .section-body {
+        grid-column: 4 / 13;
+      }
+
+      .section-title {
+        max-width: 900px;
+        margin: 0 0 clamp(60px, 7vw, 110px);
+        font-family: var(--serif);
+        font-size: clamp(54px, 6.8vw, 112px);
+        font-weight: 400;
+        letter-spacing: -0.04em;
+        line-height: 0.9;
+      }
+
+      .project-list {
+        border-top: 1px solid var(--line);
+      }
+
+      .project {
+        position: relative;
+        isolation: isolate;
+        display: grid;
+        grid-template-columns: minmax(0, 2.4fr) minmax(180px, 1.4fr) auto;
+        gap: 22px;
+        align-items: baseline;
+        padding: 30px 0 32px;
+        border-bottom: 1px solid var(--line);
+        transition: padding 200ms ease, background-color 200ms ease;
+      }
+
+      .project::before {
+        position: absolute;
+        inset: 0 -14px;
+        z-index: -1;
+        background: var(--surface);
+        content: "";
+        opacity: 0;
+        transition: opacity 180ms ease;
+      }
+
+      .project:hover {
+        padding-right: 10px;
+        padding-left: 10px;
+      }
+
+      .project:hover::before {
+        opacity: 1;
+      }
+
+      .project-number,
+      .project-type,
+      .project-arrow {
+        color: var(--muted);
+        font-size: 10px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .project-number {
+        display: none;
+      }
+
+      .project h3 {
+        margin: 0;
+        font-family: var(--serif);
+        font-size: clamp(31px, 3.5vw, 57px);
+        font-weight: 400;
+        letter-spacing: -0.02em;
+        line-height: 1;
+      }
+
+      .project-description {
+        margin: 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
+      .project-type {
+        grid-column: 1;
+        grid-row: 2;
+      }
+
+      .project-arrow {
+        color: var(--ink);
+        font-size: 15px;
+        transition: color 160ms ease, transform 160ms ease;
+      }
+
+      .project:hover .project-arrow {
+        color: var(--signal);
+        transform: translate(3px, -3px);
+      }
+
+      .writing-lead {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: clamp(28px, 6vw, 90px);
+        margin-bottom: 90px;
+        padding-bottom: 90px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .writing-lead h3 {
+        margin: 0;
+        font-family: var(--serif);
+        font-size: clamp(38px, 4.8vw, 77px);
+        font-weight: 400;
+        letter-spacing: -0.035em;
+        line-height: 0.94;
+      }
+
+      .writing-lead h3 a:hover {
+        text-decoration: underline;
+        text-decoration-color: var(--signal);
+        text-decoration-thickness: 2px;
+        text-underline-offset: 6px;
+      }
+
+      .writing-meta {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 40px;
+      }
+
+      .writing-meta p {
+        max-width: 440px;
+        margin: 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.65;
+      }
+
+      .tag {
+        width: fit-content;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        color: var(--muted);
+        font-size: 9px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .writing-list {
+        display: block;
+        border-top: 1px solid var(--line);
+      }
+
+      .writing-item {
+        display: grid;
+        grid-template-columns: minmax(170px, 1fr) 2.8fr auto;
+        gap: 26px;
+        align-items: baseline;
+        min-height: 0;
+        padding: 27px 0 30px;
+        border-bottom: 1px solid var(--line);
+        transition: background-color 180ms ease;
+      }
+
+      .writing-item:hover {
+        background: var(--surface);
+      }
+
+      .writing-item .meta {
+        color: var(--muted);
+        font-size: 9px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .writing-item h3 {
+        margin: 0;
+        font-family: var(--serif);
+        font-size: clamp(27px, 3vw, 46px);
+        font-weight: 400;
+        line-height: 1;
+      }
+
+      .writing-item::after {
+        color: var(--muted);
+        content: "↗";
+        font-size: 14px;
+        transition: color 160ms ease, transform 160ms ease;
+      }
+
+      .writing-item:hover::after {
+        color: var(--signal);
+        transform: translate(3px, -3px);
+      }
+
+      .timeline {
+        border-top: 1px solid var(--line);
+      }
+
+      .role {
+        display: grid;
+        grid-template-columns: 1fr 2fr 1.35fr;
+        gap: 20px;
+        padding: 22px 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
+      .role .company {
+        font-weight: 600;
+      }
+
+      .role .focus,
+      .role .date {
+        color: var(--muted);
+      }
+
+      .role .date {
+        text-align: right;
+      }
+
+      .contact {
+        min-height: 76svh;
+        align-items: end;
+      }
+
+      .contact .section-index {
+        align-self: start;
+      }
+
+      .contact-copy {
+        margin: 0;
+        font-family: var(--serif);
+        font-size: clamp(62px, 9vw, 152px);
+        font-weight: 400;
+        letter-spacing: -0.055em;
+        line-height: 0.82;
+      }
+
+      .contact-copy a {
+        position: relative;
+        display: inline-block;
+      }
+
+      .contact-copy a::after {
+        position: absolute;
+        right: 0;
+        bottom: -0.08em;
+        left: 0;
+        height: 0.035em;
+        background: var(--signal);
+        content: "";
+        transform: scaleX(0.17);
+        transform-origin: left;
+        transition: transform 240ms ease;
+      }
+
+      .contact-copy a:hover::after {
+        transform: scaleX(1);
+      }
+
+      .footer {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        min-height: 96px;
+        align-items: center;
+        font-size: 10px;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+
+      .footer-note {
+        grid-column: 1 / 5;
+        color: var(--muted);
+      }
+
+      .footer-links {
+        grid-column: 7 / 13;
+        display: flex;
+        justify-content: flex-end;
+        gap: 28px;
+      }
+
+      .footer-links a {
+        position: relative;
+      }
+
+      @media (max-width: 920px) {
+        .shell {
+          width: min(100% - 40px, 860px);
+        }
+
+        .site-header {
+          grid-template-columns: repeat(6, minmax(0, 1fr));
+        }
+
+        .brand {
+          grid-column: 1 / 4;
+        }
+
+        .top-nav {
+          grid-column: 4 / 7;
+        }
+
+        .top-nav a {
+          display: none;
+        }
+
+        .hero,
+        .content-section,
+        .footer {
+          grid-template-columns: repeat(6, minmax(0, 1fr));
+        }
+
+        .eyebrow,
+        .section-index {
+          grid-column: 1 / 3;
+        }
+
+        .section-body {
+          grid-column: 3 / 7;
+        }
+
+        .hero-title {
+          grid-column: 1 / 7;
+        }
+
+        .hero-copy {
+          grid-column: 3 / 7;
+        }
+
+        .project {
+          grid-template-columns: minmax(0, 2fr) minmax(160px, 1.3fr) auto;
+        }
+
+        .footer-note {
+          grid-column: 1 / 3;
+        }
+
+        .footer-links {
+          grid-column: 3 / 7;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .shell {
+          width: calc(100% - 32px);
+        }
+
+        .site-header {
+          min-height: 64px;
+        }
+
+        .hero {
+          min-height: auto;
+          padding-top: 58px;
+        }
+
+        .eyebrow,
+        .hero-title,
+        .hero-copy,
+        .section-index,
+        .section-body {
+          grid-column: 1 / 7;
+        }
+
+        .hero-title {
+          margin: 90px 0;
+          font-size: clamp(68px, 21vw, 104px);
+          line-height: 0.86;
+          white-space: normal;
+        }
+
+        .hero-copy {
+          margin-top: 0;
+        }
+
+        .content-section {
+          padding: 96px 0;
+        }
+
+        .section-index p {
+          position: static;
+          margin-bottom: 52px;
+        }
+
+        .section-title {
+          margin-bottom: 58px;
+        }
+
+        .project {
+          grid-template-columns: 1fr auto;
+          gap: 12px;
+        }
+
+        .project-description {
+          grid-column: 1 / 3;
+          grid-row: 2;
+        }
+
+        .project-type {
+          grid-column: 1 / 3;
+          grid-row: 3;
+        }
+
+        .project-arrow {
+          grid-column: 2;
+          grid-row: 1;
+        }
+
+        .writing-lead,
+        .writing-list {
+          grid-template-columns: 1fr;
+        }
+
+        .writing-item {
+          grid-template-columns: 1fr auto;
+          padding: 26px 0 30px;
+        }
+
+        .writing-item .meta {
+          grid-column: 1 / 3;
+        }
+
+        .writing-item h3 {
+          grid-column: 1;
+          grid-row: 2;
+          margin-top: 20px;
+        }
+
+        .writing-item::after {
+          grid-column: 2;
+          grid-row: 2;
+        }
+
+        .role {
+          grid-template-columns: 1fr 1fr;
+        }
+
+        .role .focus {
+          grid-column: 1 / 3;
+          grid-row: 2;
+        }
+
+        .contact {
+          min-height: 64svh;
+        }
+
+        .footer {
+          gap: 20px;
+          padding: 28px 0;
+        }
+
+        .footer-note,
+        .footer-links {
+          grid-column: 1 / 7;
+        }
+
+        .footer-links {
+          justify-content: flex-start;
+          flex-wrap: wrap;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        :root {
+          scroll-behavior: auto;
+        }
+
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">skip to content</a>
+
+    <header class="site-header shell">
+      <a class="brand" href="#top" aria-label="Jayant Shrivastava, home">
+        <span class="brand-mark" aria-hidden="true">JS</span>
+        <span class="brand-name">Jayant Shrivastava</span>
+      </a>
+      <nav class="top-nav" aria-label="Primary navigation">
+        <a href="#work">Work</a>
+        <a href="#writing">Writing</a>
+        <a href="#experience">Experience</a>
+        <a href="#contact">Contact</a>
+        <button id="theme-toggle" class="theme-toggle" type="button">Dark</button>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section id="top" class="hero shell" aria-labelledby="hero-title">
+        <p class="eyebrow">
+          Systems engineer<br />
+          New York, USA
+        </p>
+
+        <h1 id="hero-title" class="hero-title">Jayant Shrivastava</h1>
+
+        <p class="hero-copy">
+          I build query engines, distributed runtimes, and open-source infrastructure.
+        </p>
+      </section>
+
+      <section id="work" class="content-section shell" aria-labelledby="work-title">
+        <aside class="section-index">
+          <p><strong>Selected work</strong>Open-source systems</p>
+        </aside>
+        <div class="section-body">
+          <h2 id="work-title" class="section-title">Selected work.</h2>
+          <div class="project-list">
+            <a
+              class="project"
+              href="https://github.com/smtg-ai/claude-squad"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="project-number">01</span>
+              <h3>claude-squad</h3>
+              <p class="project-description">Terminal workspace for managing AI agents.</p>
+              <span class="project-arrow" aria-hidden="true">↗</span>
+              <span class="project-type">Agent tooling / co-creator</span>
+            </a>
+            <a
+              class="project"
+              href="https://github.com/datafusion-contrib/datafusion-distributed"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="project-number">02</span>
+              <h3>distributed datafusion</h3>
+              <p class="project-description">Distributed joins, runtime filtering, and telemetry.</p>
+              <span class="project-arrow" aria-hidden="true">↗</span>
+              <span class="project-type">Distributed query engine</span>
+            </a>
+            <a
+              class="project"
+              href="https://github.com/gabotechs/libcudf-rs/pull/92"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="project-number">03</span>
+              <h3>libcudf-rs</h3>
+              <p class="project-description">Rust bindings for cuDF and GPU-accelerated OLAP.</p>
+              <span class="project-arrow" aria-hidden="true">↗</span>
+              <span class="project-type">GPU query runtime</span>
+            </a>
+            <a
+              class="project"
+              href="https://github.com/apache/datafusion/pulls?q=is%3Apr+author%3Ajayshrivastava"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="project-number">04</span>
+              <h3>apache datafusion</h3>
+              <p class="project-description">Dynamic filtering, serialization, and range partitioning.</p>
+              <span class="project-arrow" aria-hidden="true">↗</span>
+              <span class="project-type">Query engine / contributor</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section id="writing" class="content-section shell" aria-labelledby="writing-title">
+        <aside class="section-index">
+          <p><strong>Writing</strong>Research and talks</p>
+        </aside>
+        <div class="section-body">
+          <h2 id="writing-title" class="section-title">Writing and talks.</h2>
+          <article class="writing-lead">
+            <h3>
+              <a
+                href="https://datafusion-contrib.github.io/datafusion-distributed/blog/distributed-dynamic-filtering.html"
+                target="_blank"
+                rel="noopener noreferrer"
+              >Optimizing distributed joins, sorts, and aggregates with runtime filtering</a>
+            </h3>
+            <div class="writing-meta">
+              <span class="tag">Featured writing</span>
+              <p>
+                A practical look at propagating runtime information across a distributed query plan
+                to reduce unnecessary work.
+              </p>
+              <p>September 2026 ↗</p>
+            </div>
+          </article>
+
+          <div class="writing-list">
+            <a class="writing-item" href="blog/gpu-utilization-tokio-cuda-cudf/">
+              <span class="meta">Blog · September 2026</span>
+              <h3>Improving GPU utilization with Tokio and cuDF</h3>
+            </a>
+            <a
+              class="writing-item"
+              href="https://www.youtube.com/watch?v=TH2ctlEQg7E"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="meta">Talk · May 2026</span>
+              <h3>Distributed DataFusion</h3>
+            </a>
+            <a
+              class="writing-item"
+              href="https://docs.google.com/presentation/d/1g3k0kWk5_Ednp6WrqPw7GdQkygd_qsZgbNdLMrVsFP8/edit?usp=sharing"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="meta">Talk · March 2023</span>
+              <h3>Designing a zero-allocation Parquet library</h3>
+            </a>
+            <a
+              class="writing-item"
+              href="https://github.com/jayshrivastava/htn-cockroachdb-workshop-2022"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="meta">Workshop · 2022</span>
+              <h3>Introduction to CockroachDB</h3>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section id="experience" class="content-section shell" aria-labelledby="experience-title">
+        <aside class="section-index">
+          <p><strong>Experience</strong>Systems at different scales</p>
+        </aside>
+        <div class="section-body">
+          <h2 id="experience-title" class="section-title">From ads to databases to query platforms.</h2>
+          <div class="timeline">
+            <div class="role">
+              <span class="company">Datadog</span>
+              <span class="focus">Query engines and metrics infrastructure</span>
+              <span class="date">2024 — present</span>
+            </div>
+            <div class="role">
+              <span class="company">Cockroach Labs</span>
+              <span class="focus">Database internals, logical replication, and streaming</span>
+              <span class="date">2020 / 2022 — 2024</span>
+            </div>
+            <div class="role">
+              <span class="company">Meta</span>
+              <span class="focus">Machine-learning infrastructure</span>
+              <span class="date">2021</span>
+            </div>
+            <div class="role">
+              <span class="company">Shopify</span>
+              <span class="focus">Real-time advertising systems</span>
+              <span class="date">2020</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="contact" class="content-section contact shell" aria-labelledby="contact-title">
+        <aside class="section-index">
+          <p><strong>Contact</strong>New York, USA</p>
+        </aside>
+        <div class="section-body">
+          <h2 id="contact-title" class="contact-copy">
+            Find me<br />on the <a href="mailto:jshrivastava03@gmail.com">internet.</a>
+          </h2>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer shell">
+      <span class="footer-note">Systems engineer · New York</span>
+      <nav class="footer-links" aria-label="Social links">
+        <a href="https://github.com/jayshrivastava" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://twitter.com/_jayshrivastava" target="_blank" rel="noopener noreferrer">X / Twitter</a>
+        <a href="https://linkedin.com/in/jshrivastava99" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+        <a
+          href="https://drive.google.com/file/d/1lLejE8Yc7GuXbIu5x7sa4C9TwikvV0Xs/view"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Resume</a>
+      </nav>
+    </footer>
+
+    <script>
+      const themeToggle = document.getElementById('theme-toggle')
+
+      const syncThemeToggle = () => {
+        const isDark = document.documentElement.dataset.theme === 'dark'
+        themeToggle.textContent = isDark ? 'Light' : 'Dark'
+        themeToggle.setAttribute('aria-pressed', String(isDark))
+        themeToggle.setAttribute('aria-label', `Switch to ${isDark ? 'light' : 'dark'} mode`)
+      }
+
+      themeToggle.addEventListener('click', () => {
+        const nextTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+        document.documentElement.dataset.theme = nextTheme
+        try {
+          localStorage.setItem('jayant-design-draft-theme', nextTheme)
+        } catch {}
+        syncThemeToggle()
+      })
+
+      syncThemeToggle()
+    </script>
+  </body>
+</html>
